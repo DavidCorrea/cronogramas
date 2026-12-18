@@ -1,8 +1,16 @@
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
+import { loadPublicUpcomingFeedBySlug } from "@/lib/public-schedule";
+import PublicFeedView from "@/components/PublicFeedView";
+
+export const revalidate = 86400;
+
+export function generateStaticParams() {
+  return [];
+}
 
 /**
- * Redirect to current month so there is a single URL shape for "view this month".
- * Bookmarks and links stay consistent at /[slug]/cronograma/[year]/[month].
+ * Primary public cronograma: a continuous upcoming feed from today onward
+ * across all published months, with remembered personal identity.
  */
 export default async function CronogramaPage({
   params,
@@ -10,8 +18,10 @@ export default async function CronogramaPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth() + 1;
-  redirect(`/${slug}/cronograma/${year}/${month}`);
+  const result = await loadPublicUpcomingFeedBySlug(slug);
+  if (result.status === "group_not_found") {
+    notFound();
+  }
+
+  return <PublicFeedView feed={result.data} />;
 }

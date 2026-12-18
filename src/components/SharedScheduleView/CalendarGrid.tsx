@@ -110,6 +110,20 @@ export function CalendarGrid({
           );
         })}
       </div>
+      <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-3 w-3 rounded bg-muted/60 border border-border" aria-hidden />
+          {t("legendAssignable")}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-3 w-3 rounded border border-dashed border-border" aria-hidden />
+          {t("legendForEveryone")}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-3 w-3 rounded bg-foreground/15 border border-foreground/30" aria-hidden />
+          {t("legendHighlighted")}
+        </span>
+      </div>
     </div>
   );
 }

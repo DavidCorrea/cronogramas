@@ -1,11 +1,9 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState, useRef, useCallback, useTransition } from "react";
+import { useEffect, useLayoutEffect, useState, useRef, useCallback, useTransition, useMemo } from "react";
 import { useTranslations } from "next-intl";
-import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import {
-  formatDateWeekdayDay,
   formatDateRange,
 } from "@/lib/timezone-utils";
 import {
@@ -15,7 +13,7 @@ import {
   getWeekDateRange,
 } from "./types";
 import { MonthHeader } from "./MonthHeader";
-import { WeekSection } from "./WeekSection";
+import { MobileScheduleView } from "./MobileScheduleView";
 import { getDateDisplayTimeRange } from "./helpers";
 import { DesktopTable } from "./DesktopTable";
 import { useScheduleData } from "./useScheduleData";
@@ -66,10 +64,14 @@ function computeCollapsedWeeks(
   return new Set(toCollapse);
 }
 
+function memberStorageKey(slug?: string) {
+  return slug ? `cronograma-member:${slug}` : null;
+}
+
 export default function SharedScheduleView({
   schedule,
   basePath = "/shared",
-  slug: _slug,
+  slug,
 }: {
   schedule: SharedScheduleData;
   basePath?: string;
@@ -83,23 +85,73 @@ export default function SharedScheduleView({
   const isDesktop = useIsDesktop();
   const renderMobileList = isDesktop !== true;
   const renderDesktopTable = isDesktop !== false;
-  const searchParams = useSearchParams();
-  const calendarResult = searchParams.get("calendar");
   const [, startTransition] = useTransition();
   const [filteredMemberId, setFilteredMemberId] = useState<number | null>(null);
+  const [mobileShowPicker, setMobileShowPicker] = useState(false);
+  const [mobileShowFullGroup, setMobileShowFullGroup] = useState(false);
   const [filteredRoleId, setFilteredRoleId] = useState<number | null>(null);
   const [today, setToday] = useState("");
   const [dayFilter, setDayFilter] = useState("");
   const [showPastDates, setShowPastDates] = useState(false);
   const [selectedDateForModal, setSelectedDateForModal] = useState<string | null>(null);
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const currentTimeRef = useRef(currentTime);
 
+  const persistMemberChoice = useCallback(
+    (value: number | "all" | null) => {
+      const key = memberStorageKey(slug);
+      if (!key) return;
+      try {
+        if (value === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, String(value));
+      } catch {
+        // Ignore storage errors (private browsing, quota, etc.)
+      }
+    },
+    [slug],
+  );
+
+  // Hydrate remembered member choice per group after mount (no SSR mismatch).
+  useEffect(() => {
+    const key = memberStorageKey(slug);
+    let stored: string | null = null;
+    if (key) {
+      try {
+        stored = localStorage.getItem(key);
+      } catch {
+        stored = null;
+      }
+    }
+    queueMicrotask(() => {
+      if (stored === "all") {
+        setMobileShowFullGroup(true);
+        setMobileShowPicker(false);
+      } else if (stored) {
+        const id = parseInt(stored, 10);
+        if (!isNaN(id) && schedule.members.some((m) => m.id === id)) {
+          setFilteredMemberId(id);
+          setMobileShowFullGroup(false);
+          setMobileShowPicker(false);
+        } else if (schedule.members.length > 0) {
+          setMobileShowPicker(true);
+        }
+      } else if (schedule.members.length > 0) {
+        setMobileShowPicker(true);
+      }
+    });
+  }, [slug, schedule.members]);
+
   const setFilteredMemberIdTransition = useCallback(
-    (id: number | null) => startTransition(() => setFilteredMemberId(id)),
-    [startTransition],
+    (id: number | null) => {
+      persistMemberChoice(id === null ? "all" : id);
+      startTransition(() => {
+        setFilteredMemberId(id);
+        setMobileShowPicker(false);
+        setMobileShowFullGroup(id === null);
+      });
+    },
+    [startTransition, persistMemberChoice],
   );
   const setFilteredRoleIdTransition = useCallback(
     (id: number | null) => startTransition(() => setFilteredRoleId(id)),
@@ -183,7 +235,6 @@ export default function SharedScheduleView({
     hasRelevantRoleOnDate,
     getDependentRoleNamesOnDate,
     getNonDependentRolesForDate,
-    getEntriesForScheduleDate,
   } = data;
 
   const [collapsedWeeks, setCollapsedWeeks] = useState<Set<number>>(() =>
@@ -254,6 +305,72 @@ export default function SharedScheduleView({
     [schedule.year, schedule.month],
   );
 
+  // Mobile chronological date lists (flat, no week accordions).
+  const allMonthScheduleDates = useMemo<ScheduleDateInfo[]>(() => {
+    if (data.scheduleDateList.length > 0) {
+      return [...data.scheduleDateList].sort((a, b) => {
+        const cmp = a.date.localeCompare(b.date);
+        if (cmp !== 0) return cmp;
+        return (a.startTimeUtc ?? "00:00").localeCompare(b.startTimeUtc ?? "00:00");
+      });
+    }
+    return data.allDates.map((d) => ({
+      date: d,
+      type: forEveryoneSet.has(d) ? ("for_everyone" as const) : ("assignable" as const),
+    }));
+  }, [data.scheduleDateList, data.allDates, forEveryoneSet]);
+
+  const hasPastDates = useMemo(
+    () => (today ? allMonthScheduleDates.some((sd) => sd.date < today) : false),
+    [allMonthScheduleDates, today],
+  );
+
+  const mobileFullGroupDates = useMemo(() => {
+    if (showPastDates || !today) return allMonthScheduleDates;
+    return allMonthScheduleDates.filter((sd) => sd.date >= today);
+  }, [allMonthScheduleDates, showPastDates, today]);
+
+  const mobilePersonalDates = useMemo(() => {
+    if (filteredMemberId == null) return [];
+    return mobileFullGroupDates.filter((sd) => {
+      if (sd.type === "for_everyone") return true;
+      return schedule.entries.some(
+        (e) =>
+          e.memberId === filteredMemberId &&
+          e.date === sd.date &&
+          (e.scheduleDateId == null || sd.id == null || e.scheduleDateId === sd.id),
+      );
+    });
+  }, [mobileFullGroupDates, filteredMemberId, schedule.entries]);
+
+  const handleMobileSelectMember = useCallback(
+    (memberId: number) => {
+      setFilteredMemberIdTransition(memberId);
+    },
+    [setFilteredMemberIdTransition],
+  );
+
+  const handleMobileChooseFullGroup = useCallback(() => {
+    persistMemberChoice("all");
+    startTransition(() => {
+      setFilteredMemberId(null);
+      setMobileShowPicker(false);
+      setMobileShowFullGroup(true);
+    });
+  }, [persistMemberChoice, startTransition]);
+
+  const handleMobileOpenPicker = useCallback(() => {
+    setMobileShowPicker(true);
+  }, []);
+
+  const handleMobileToggleFullGroup = useCallback(() => {
+    setMobileShowFullGroup((prev) => !prev);
+  }, []);
+
+  const handleMobileTogglePast = useCallback(() => {
+    setShowPastDates((prev) => !prev);
+  }, []);
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <MonthHeader
@@ -270,276 +387,32 @@ export default function SharedScheduleView({
         setShowPastDates={setShowPastDates}
         viewMode={viewMode}
         setViewMode={setViewModeTransition}
-        mobileFiltersOpen={mobileFiltersOpen}
-        setMobileFiltersOpen={setMobileFiltersOpen}
         roleOrder={roleOrder}
         availableWeekdays={availableWeekdays}
-        calendarResult={calendarResult}
       />
 
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        {filteredMemberId && selectedMember && (
-          <MemberAgendaCard
-            memberName={selectedMember.name}
-            assignedDateCount={assignedDateCount}
-            upcomingDate={upcomingDate}
-            today={today}
-            getNonDependentRolesForDate={getNonDependentRolesForDate}
-            hasDependentRoleOnDate={hasDependentRoleOnDate}
-            getDependentRoleNamesOnDate={getDependentRoleNamesOnDate}
-            scheduleDateByDateMap={scheduleDateByDateMap}
-            t={t}
-          />
-        )}
-
+      <main className="mx-auto max-w-7xl px-4 py-6 lg:py-8 sm:px-6 lg:px-8">
         {renderMobileList && (
-          <div
-            className={`lg:hidden space-y-8 ${viewMode !== "list" ? "hidden" : ""}`}
-          >
-            {useScheduleDateRows
-              ? displayScheduleDatesByWeek.map(({ weekNumber, scheduleDates }) => (
-                  <WeekSection
-                    key={weekNumber}
-                    weekNumber={weekNumber}
-                    titlePrefix={t("week")}
-                    dateRangeLabel={weekDateRangeLabel(weekNumber)}
-                    isCollapsed={collapsedWeeks.has(weekNumber)}
-                    onToggle={() => toggleWeek(weekNumber)}
-                  >
-                    <div className="divide-y divide-border">
-                      {scheduleDates.map((sd) => {
-                        const isForEveryone = sd.type === "for_everyone";
-                        const entriesOnSd = getEntriesForScheduleDate(sd);
-                        const depRoleDate =
-                          filteredMemberId &&
-                          entriesOnSd.some((e) => dependentRoleIdSet.has(e.roleId));
-                        const relevantRoleDate =
-                          filteredMemberId &&
-                          entriesOnSd.some((e) => data.relevantRoleIdSet.has(e.roleId));
-                        const highlighted = depRoleDate || relevantRoleDate;
-                        return (
-                          <div key={sd.id ?? sd.date}>
-                            {isForEveryone ? (
-                              <button
-                                type="button"
-                                className={`w-full text-left px-4 py-3.5 text-sm ${isPast(sd.date) ? "opacity-50" : ""}`}
-                                onClick={() => setSelectedDateForModal(sd.date)}
-                              >
-                                <div className="flex items-center justify-between">
-                                  <span className="font-medium">
-                                    {formatDateWeekdayDay(sd.date)}
-                                  </span>
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs text-muted-foreground italic shrink-0">
-                                      {getDateDisplayLabel(sd)}
-                                    </span>
-                                    <span
-                                      className="text-xs text-muted-foreground shrink-0"
-                                      aria-hidden
-                                    >
-                                      ▸
-                                    </span>
-                                  </div>
-                                </div>
-                                {getDateDisplayTimeRange(sd) && (
-                                  <p className="text-xs text-muted-foreground mt-0.5">
-                                    {getDateDisplayTimeRange(sd)}
-                                  </p>
-                                )}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className={`w-full text-left transition-all ${isPast(sd.date) ? "opacity-50" : ""} ${highlighted ? "bg-muted/30" : ""}`}
-                                onClick={() => setSelectedDateForModal(sd.date)}
-                              >
-                                <div className="px-4 py-3.5 text-sm">
-                                  <div className="flex items-center justify-between">
-                                    <div className="flex flex-col gap-0.5">
-                                      <span className="font-medium">
-                                        {formatDateWeekdayDay(sd.date)}
-                                      </span>
-                                      {getDateDisplayLabel(sd) && (
-                                        <>
-                                          <span className="text-xs text-muted-foreground italic">
-                                            {getDateDisplayLabel(sd)}
-                                          </span>
-                                          {getDateDisplayTimeRange(sd) && (
-                                            <span className="text-xs text-muted-foreground">
-                                              {getDateDisplayTimeRange(sd)}
-                                            </span>
-                                          )}
-                                        </>
-                                      )}
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                      {depRoleDate && filteredMemberId && (
-                                        <span className="text-xs font-medium">
-                                          ★{" "}
-                                          {entriesOnSd
-                                            .filter((e) =>
-                                              dependentRoleIdSet.has(e.roleId)
-                                            )
-                                            .map((e) => e.roleName)
-                                            .join(", ")}
-                                        </span>
-                                      )}
-                                      <span
-                                        className="text-xs text-muted-foreground shrink-0"
-                                        aria-hidden
-                                      >
-                                        ▸
-                                      </span>
-                                    </div>
-                                  </div>
-                                </div>
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </WeekSection>
-                ))
-              : displayDatesByWeek.map(({ weekNumber, dates }) => (
-                  <WeekSection
-                    key={weekNumber}
-                    weekNumber={weekNumber}
-                    titlePrefix={t("week")}
-                    dateRangeLabel={weekDateRangeLabel(weekNumber)}
-                    isCollapsed={collapsedWeeks.has(weekNumber)}
-                    onToggle={() => toggleWeek(weekNumber)}
-                  >
-                    <div className="divide-y divide-border">
-                      {dates.map((date) => {
-                        const sd =
-                          scheduleDateByDateMap.get(date) ?? {
-                            date,
-                            type: "assignable" as const,
-                          };
-                        const isForEveryone = forEveryoneSet.has(date);
-                        const depRoleDate = hasDependentRoleOnDate(date);
-                        const relevantRoleDate = hasRelevantRoleOnDate(date);
-                        const highlighted =
-                          filteredMemberId && (depRoleDate || relevantRoleDate);
-                        return (
-                          <div key={date}>
-                            {isForEveryone ? (
-                              <button
-                                type="button"
-                                className={`w-full text-left px-4 py-3.5 text-sm ${isPast(date) ? "opacity-50" : ""}`}
-                                onClick={() => setSelectedDateForModal(date)}
-                              >
-                                <div className="flex items-center justify-between">
-                                  <span className="font-medium">
-                                    {formatDateWeekdayDay(date)}
-                                  </span>
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs text-muted-foreground italic shrink-0">
-                                      {getDateDisplayLabel(sd)}
-                                    </span>
-                                    <span
-                                      className="text-xs text-muted-foreground shrink-0"
-                                      aria-hidden
-                                    >
-                                      ▸
-                                    </span>
-                                  </div>
-                                </div>
-                                {getDateDisplayTimeRange(sd) && (
-                                  <p className="text-xs text-muted-foreground mt-0.5">
-                                    {getDateDisplayTimeRange(sd)}
-                                  </p>
-                                )}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className={`w-full text-left transition-all ${isPast(date) ? "opacity-50" : ""} ${highlighted ? "bg-muted/30" : ""}`}
-                                onClick={() => setSelectedDateForModal(date)}
-                              >
-                                <div className="px-4 py-3.5 text-sm">
-                                  <div className="flex items-center justify-between">
-                                    <div className="flex flex-col gap-0.5">
-                                      <span className="font-medium">
-                                        {formatDateWeekdayDay(date)}
-                                      </span>
-                                      {getDateDisplayLabel(sd) && (
-                                        <>
-                                          <span className="text-xs text-muted-foreground italic">
-                                            {getDateDisplayLabel(sd)}
-                                          </span>
-                                          {getDateDisplayTimeRange(sd) && (
-                                            <span className="text-xs text-muted-foreground">
-                                              {getDateDisplayTimeRange(sd)}
-                                            </span>
-                                          )}
-                                        </>
-                                      )}
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                      {depRoleDate && filteredMemberId && (
-                                        <span className="text-xs font-medium">
-                                          ★{" "}
-                                          {getDependentRoleNamesOnDate(date).join(
-                                            ", "
-                                          )}
-                                        </span>
-                                      )}
-                                      <span
-                                        className="text-xs text-muted-foreground shrink-0"
-                                        aria-hidden
-                                      >
-                                        ▸
-                                      </span>
-                                    </div>
-                                  </div>
-                                </div>
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </WeekSection>
-                ))}
-          </div>
-        )}
-
-        {viewMode === "calendar" && (
-          <CalendarGrid
-            year={schedule.year}
-            month={schedule.month}
-            today={today}
-            entryDates={entryDateSet}
-            filteredDateSet={filteredDateSet}
-            forEveryoneSet={forEveryoneSet}
-            hasActiveFilter={hasActiveFilter}
-            hasDependentRoleOnDate={hasDependentRoleOnDate}
-            hasRelevantRoleOnDate={hasRelevantRoleOnDate}
-            isPast={isPast}
-            onSelectDate={setSelectedDateForModal}
-            t={t}
-          />
-        )}
-
-        {renderDesktopTable && (
-          <div
-            ref={desktopTableRef}
-            className={`hidden lg:block space-y-8 ${viewMode !== "list" ? "!hidden" : ""}`}
-          >
-            <DesktopTable
-              datesByWeek={filteredMemberId ? displayDatesByWeek : tableDatesByWeek}
-              roleOrder={roleOrder}
-              filteredRoleId={filteredRoleId}
+          <div className="lg:hidden">
+            <MobileScheduleView
+              schedule={schedule}
+              slug={slug}
+              today={today}
               filteredMemberId={filteredMemberId}
-              entries={schedule.entries}
-              scheduleDateByDateMap={scheduleDateByDateMap}
-              forEveryoneSet={forEveryoneSet}
-              collapsedWeeks={collapsedWeeks}
-              toggleWeek={toggleWeek}
-              weekDateRangeLabel={weekDateRangeLabel}
-              desktopContainerWidth={desktopContainerWidth}
+              selectedMemberName={selectedMember?.name ?? null}
+              showIdentityPicker={mobileShowPicker}
+              showFullGroup={mobileShowFullGroup}
+              showPastDates={showPastDates}
+              hasPastDates={hasPastDates}
+              roleOrder={roleOrder}
+              dependentRoleIdSet={dependentRoleIdSet}
+              personalDates={mobilePersonalDates}
+              fullGroupDates={mobileFullGroupDates}
+              onSelectMember={handleMobileSelectMember}
+              onChooseFullGroup={handleMobileChooseFullGroup}
+              onOpenIdentityPicker={handleMobileOpenPicker}
+              onToggleFullGroup={handleMobileToggleFullGroup}
+              onTogglePastDates={handleMobileTogglePast}
               getDateDisplayLabel={getDateDisplayLabel}
               hasConflict={hasConflict}
               isPast={isPast}
@@ -548,17 +421,75 @@ export default function SharedScheduleView({
           </div>
         )}
 
-        {displayDates.length === 0 && !upcomingDate && (
-          <div className="text-center py-12">
-            <p className="text-muted-foreground">
-              {filteredMemberId
-                ? t("noAssignmentsThisMonth")
-                : hasActiveFilter
-                  ? t("noAssignmentsFilter")
-                  : t("noEntries")}
-            </p>
-          </div>
-        )}
+        <div className="hidden lg:block">
+          {filteredMemberId && selectedMember && (
+            <MemberAgendaCard
+              memberName={selectedMember.name}
+              assignedDateCount={assignedDateCount}
+              upcomingDate={upcomingDate}
+              today={today}
+              getNonDependentRolesForDate={getNonDependentRolesForDate}
+              hasDependentRoleOnDate={hasDependentRoleOnDate}
+              getDependentRoleNamesOnDate={getDependentRoleNamesOnDate}
+              scheduleDateByDateMap={scheduleDateByDateMap}
+              t={t}
+            />
+          )}
+
+          {viewMode === "calendar" && (
+            <CalendarGrid
+              year={schedule.year}
+              month={schedule.month}
+              today={today}
+              entryDates={entryDateSet}
+              filteredDateSet={filteredDateSet}
+              forEveryoneSet={forEveryoneSet}
+              hasActiveFilter={hasActiveFilter}
+              hasDependentRoleOnDate={hasDependentRoleOnDate}
+              hasRelevantRoleOnDate={hasRelevantRoleOnDate}
+              isPast={isPast}
+              onSelectDate={setSelectedDateForModal}
+              t={t}
+            />
+          )}
+
+          {renderDesktopTable && (
+            <div
+              ref={desktopTableRef}
+              className={`space-y-8 ${viewMode !== "list" ? "hidden" : ""}`}
+            >
+              <DesktopTable
+                datesByWeek={filteredMemberId ? displayDatesByWeek : tableDatesByWeek}
+                roleOrder={roleOrder}
+                filteredRoleId={filteredRoleId}
+                filteredMemberId={filteredMemberId}
+                entries={schedule.entries}
+                scheduleDateByDateMap={scheduleDateByDateMap}
+                forEveryoneSet={forEveryoneSet}
+                collapsedWeeks={collapsedWeeks}
+                toggleWeek={toggleWeek}
+                weekDateRangeLabel={weekDateRangeLabel}
+                desktopContainerWidth={desktopContainerWidth}
+                getDateDisplayLabel={getDateDisplayLabel}
+                hasConflict={hasConflict}
+                isPast={isPast}
+                t={t}
+              />
+            </div>
+          )}
+
+          {displayDates.length === 0 && !upcomingDate && (
+            <div className="text-center py-12">
+              <p className="text-muted-foreground">
+                {filteredMemberId
+                  ? t("noAssignmentsThisMonth")
+                  : hasActiveFilter
+                    ? t("noAssignmentsFilter")
+                    : t("noEntries")}
+              </p>
+            </div>
+          )}
+        </div>
       </main>
 
       {selectedDateForModal && (

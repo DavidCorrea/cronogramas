@@ -48,8 +48,8 @@ The app uses **Next.js App Router**, is **mobile-first**, and all user-facing co
 
 | Path | Purpose | Page file |
 |------|---------|-----------|
-| `/[slug]/cronograma` | Redirects (302) to `/[slug]/cronograma/[year]/[month]` for current month | `src/app/(public)/[slug]/cronograma/page.tsx` |
-| `/[slug]/cronograma/[year]/[month]` | Schedule view for that month; "Guardar en calendario" adds events to Google Calendar | `src/app/(public)/[slug]/cronograma/[year]/[month]/page.tsx` |
+| `/[slug]/cronograma` | Continuous upcoming feed from today onward across all published months (unified mobile & desktop view) | `src/app/(public)/[slug]/cronograma/page.tsx` |
+| `/[slug]/cronograma/[year]/[month]` | Single-month schedule view (preserved for direct month links & calendar export redirects) | `src/app/(public)/[slug]/cronograma/[year]/[month]/page.tsx` |
 
 **Server-rendered cronograma:** The `[year]/[month]` page is an **async Server Component** that fetches schedule data directly via `buildPublicScheduleResponse` (no client-side fetch waterfall). ISR caching with `revalidate = 300` (5-minute fallback), enabled by an empty `generateStaticParams` (without it, Next.js renders the dynamic route on every request and ignores `revalidate`; it also requires that no layout above it reads cookies or headers); on-demand revalidation via `revalidateCronograma()` from `src/lib/public-schedule.ts` is called in all schedule mutation routes so changes are reflected immediately. The existing `loading.tsx` skeleton shows via Suspense while the server fetches data.
 
