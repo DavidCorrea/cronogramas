@@ -2,10 +2,6 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
-import { NextIntlClientProvider } from "next-intl";
-import { getMessages } from "next-intl/server";
-import esMessages from "../../messages/es.json";
-import QueryProvider from "@/components/QueryProvider";
 import { WebVitals } from "@/components/WebVitals";
 import "./globals.css";
 
@@ -41,14 +37,14 @@ const themeScript = `
 })();
 `;
 
-export default async function RootLayout({
+export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // No session here: this layout also wraps the public cronograma, which must
-  // not read cookies so it can be cached. The session lives in (app)/layout.tsx.
-  const messages = (await getMessages()) ?? esMessages;
+  // No session, QueryProvider, or full i18n messages here: this layout also
+  // wraps (public), which stays cacheable, avoids shipping React Query, and
+  // only serializes the translation namespaces it needs in (public)/layout.tsx.
   return (
     <html lang="es" suppressHydrationWarning>
       <body
@@ -58,14 +54,10 @@ export default async function RootLayout({
           dangerouslySetInnerHTML={{ __html: themeScript }}
           suppressHydrationWarning
         />
-        <NextIntlClientProvider messages={messages}>
-          <QueryProvider>
-            {children}
-            <Analytics />
-            <SpeedInsights />
-            <WebVitals />
-          </QueryProvider>
-        </NextIntlClientProvider>
+        {children}
+        <Analytics />
+        <SpeedInsights />
+        <WebVitals />
       </body>
     </html>
   );

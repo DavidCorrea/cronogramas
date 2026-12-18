@@ -1,15 +1,9 @@
-import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
-import { db } from "@/lib/db";
-import { schedules } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
-import { resolveGroupBySlug } from "@/lib/group";
-import { buildPublicScheduleResponse } from "@/lib/public-schedule";
+import { loadPublicScheduleBySlug } from "@/lib/public-schedule";
 import SharedScheduleView from "@/components/SharedScheduleView";
-import CronogramaLoadingSkeleton from "./loading";
 
-export const revalidate = 300;
+export const revalidate = 86400;
 
 // Without generateStaticParams, Next.js renders this dynamic route on every
 // request and ignores `revalidate`. Returning [] prerenders nothing at build
@@ -34,52 +28,12 @@ export default async function SharedSchedulePage({
     notFound();
   }
 
-  const group = await resolveGroupBySlug(slug);
-  if (!group) {
+  const result = await loadPublicScheduleBySlug(slug, year, month);
+  if (result.status === "group_not_found") {
     notFound();
   }
 
-  return (
-    <Suspense
-      fallback={
-        <CronogramaLoadingSkeleton
-          groupName={group.name}
-          month={month}
-          year={year}
-        />
-      }
-    >
-      <ScheduleContent group={group} slug={slug} year={year} month={month} />
-    </Suspense>
-  );
-}
-
-async function ScheduleContent({
-  group,
-  slug,
-  year,
-  month,
-}: {
-  group: { id: number; name: string; calendarExportEnabled: boolean };
-  slug: string;
-  year: number;
-  month: number;
-}) {
-  const schedule = (
-    await db
-      .select({ id: schedules.id })
-      .from(schedules)
-      .where(
-        and(
-          eq(schedules.groupId, group.id),
-          eq(schedules.month, month),
-          eq(schedules.year, year),
-          eq(schedules.status, "committed"),
-        ),
-      )
-  )[0];
-
-  if (!schedule) {
+  if (result.status === "schedule_not_found") {
     const t = await getTranslations("cronograma");
     return (
       <div className="min-h-screen flex items-center justify-center bg-background text-foreground">
@@ -93,18 +47,9 @@ async function ScheduleContent({
     );
   }
 
-  const data = await buildPublicScheduleResponse({
-    id: schedule.id,
-    month,
-    year,
-    groupId: group.id,
-    groupName: group.name,
-    calendarExportEnabled: group.calendarExportEnabled,
-  });
-
   return (
     <SharedScheduleView
-      schedule={data}
+      schedule={result.data}
       basePath={`/${slug}/cronograma`}
       slug={slug}
     />

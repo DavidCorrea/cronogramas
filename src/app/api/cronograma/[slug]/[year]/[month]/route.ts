@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db";
-import { schedules } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
 import { apiError } from "@/lib/api-helpers";
 import { checkCronogramaRateLimit } from "@/lib/rate-limit";
-import { resolveGroupBySlug } from "@/lib/group";
-import { buildPublicScheduleResponse } from "@/lib/public-schedule";
+import { loadPublicScheduleBySlug } from "@/lib/public-schedule";
+
+const CACHE_CONTROL_HEADER = "public, s-maxage=3600, stale-while-revalidate=86400";
 
 export async function GET(
   request: NextRequest,
@@ -16,11 +14,6 @@ export async function GET(
   }
   const { slug, year: yearStr, month: monthStr } = await params;
 
-  const group = await resolveGroupBySlug(slug);
-  if (!group) {
-    return apiError("Grupo no encontrado", 404, "GROUP_NOT_FOUND");
-  }
-
   const year = parseInt(yearStr, 10);
   const month = parseInt(monthStr, 10);
 
@@ -28,33 +21,19 @@ export async function GET(
     return apiError("Parámetros inválidos", 400, "VALIDATION");
   }
 
-  const schedule = (await db
-    .select({ id: schedules.id })
-    .from(schedules)
-    .where(
-      and(
-        eq(schedules.groupId, group.id),
-        eq(schedules.month, month),
-        eq(schedules.year, year),
-        eq(schedules.status, "committed")
-      )
-    ))[0];
+  const result = await loadPublicScheduleBySlug(slug, year, month);
+  if (result.status === "group_not_found") {
+    return apiError("Grupo no encontrado", 404, "GROUP_NOT_FOUND");
+  }
 
-  if (!schedule) {
+  if (result.status === "schedule_not_found") {
     return NextResponse.json(
       { error: "Agenda no encontrada" },
       { status: 404 }
     );
   }
 
-  const data = await buildPublicScheduleResponse({
-    id: schedule.id,
-    month,
-    year,
-    groupId: group.id,
-    groupName: group.name,
-    calendarExportEnabled: group.calendarExportEnabled,
+  return NextResponse.json(result.data, {
+    headers: { "Cache-Control": CACHE_CONTROL_HEADER },
   });
-
-  return NextResponse.json(data);
 }

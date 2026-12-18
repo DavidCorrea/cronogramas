@@ -101,5 +101,7 @@ export async function GET(
     calendarExportEnabled: group.calendarExportEnabled,
   });
 
-  return NextResponse.json(data);
+  return NextResponse.json(data, {
+    headers: { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=3600" },
+  });
 }

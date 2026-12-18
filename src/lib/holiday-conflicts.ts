@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { holidays, members } from "@/db/schema";
-import { and, eq, gte, isNotNull, inArray, lte, or } from "drizzle-orm";
+import { and, eq, gte, isNotNull, inArray, lte } from "drizzle-orm";
 
 export interface HolidayConflict {
   date: string;
@@ -84,22 +84,43 @@ export async function loadConflictingHolidays(
     .from(members)
     .where(and(eq(members.groupId, groupId), isNotNull(members.userId)));
 
-  return db
-    .select({
-      memberId: holidays.memberId,
-      userId: holidays.userId,
-      startDate: holidays.startDate,
-      endDate: holidays.endDate,
-    })
-    .from(holidays)
-    .where(
-      and(
-        or(
+  // Split into two parallel queries so Postgres uses both
+  // idx_holidays_member_id_end_date and idx_holidays_user_id_end_date
+  // cleanly instead of falling back to a wider scan for an OR across subqueries.
+  const [memberHolidays, userHolidays] = await Promise.all([
+    db
+      .select({
+        memberId: holidays.memberId,
+        userId: holidays.userId,
+        startDate: holidays.startDate,
+        endDate: holidays.endDate,
+      })
+      .from(holidays)
+      .where(
+        and(
           inArray(holidays.memberId, groupMemberIds),
-          inArray(holidays.userId, groupUserIds),
+          isNotNull(holidays.memberId),
+          lte(holidays.startDate, rangeEnd),
+          gte(holidays.endDate, rangeStart),
         ),
-        lte(holidays.startDate, rangeEnd),
-        gte(holidays.endDate, rangeStart),
       ),
-    );
+    db
+      .select({
+        memberId: holidays.memberId,
+        userId: holidays.userId,
+        startDate: holidays.startDate,
+        endDate: holidays.endDate,
+      })
+      .from(holidays)
+      .where(
+        and(
+          inArray(holidays.userId, groupUserIds),
+          isNotNull(holidays.userId),
+          lte(holidays.startDate, rangeEnd),
+          gte(holidays.endDate, rangeStart),
+        ),
+      ),
+  ]);
+
+  return [...memberHolidays, ...userHolidays];
 }
