@@ -1,27 +1,27 @@
 @import "tailwindcss";
 
-/* Light mode — clean light gray background, purple-blue accent */
+/* Light mode — warm stone background, crisp cards, warm brass accent */
 :root,
 :root.light {
   color-scheme: light;
-  --background: #f8f8f8;
-  --foreground: #1a1a1a;
+  --background: #f1f0ec;
+  --foreground: #111110;
   --card: #ffffff;
-  --card-foreground: #1a1a1a;
-  --primary: #7f5df4;
+  --card-foreground: #111110;
+  --primary: #92400e;
   --primary-foreground: #ffffff;
-  --muted: #f0f0ee;
-  --muted-foreground: #6b7280;
-  --border: #e5e5e3;
+  --muted: #e7e5df;
+  --muted-foreground: #4b5563;
+  --border: #d4d1c9;
   --destructive: #dc2626;
   --destructive-foreground: #ffffff;
-  --accent: #7f5df4;
+  --accent: #92400e;
   --accent-foreground: #ffffff;
-  --ring: #7f5df4;
+  --ring: #92400e;
   --success: #16a34a;
   --success-foreground: #ffffff;
   --input: #ffffff;
-  --input-border: #e5e5e3;
+  --input-border: #c9c5bc;
 }
 
 @theme inline {
@@ -57,16 +57,16 @@
   --foreground: #f5f5f5;
   --card: #2c2c2c;
   --card-foreground: #f5f5f5;
-  --primary: #8b6cf7;
-  --primary-foreground: #ffffff;
+  --primary: #f5b942;
+  --primary-foreground: #1a1a1a;
   --muted: #262626;
   --muted-foreground: #a3a3a3;
   --border: #3f3f3f;
   --destructive: #ef4444;
   --destructive-foreground: #ffffff;
-  --accent: #8b6cf7;
-  --accent-foreground: #ffffff;
-  --ring: #8b6cf7;
+  --accent: #f5b942;
+  --accent-foreground: #1a1a1a;
+  --ring: #f5b942;
   --success: #22c55e;
   --success-foreground: #1a1a1a;
   --input: #262626;
@@ -81,16 +81,16 @@
     --foreground: #f5f5f5;
     --card: #2c2c2c;
     --card-foreground: #f5f5f5;
-    --primary: #8b6cf7;
-    --primary-foreground: #ffffff;
+    --primary: #f5b942;
+    --primary-foreground: #1a1a1a;
     --muted: #262626;
     --muted-foreground: #a3a3a3;
     --border: #3f3f3f;
     --destructive: #ef4444;
     --destructive-foreground: #ffffff;
-    --accent: #8b6cf7;
-    --accent-foreground: #ffffff;
-    --ring: #8b6cf7;
+    --accent: #f5b942;
+    --accent-foreground: #1a1a1a;
+    --ring: #f5b942;
     --success: #22c55e;
     --success-foreground: #1a1a1a;
     --input: #262626;
